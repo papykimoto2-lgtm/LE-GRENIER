@@ -2801,6 +2801,10 @@
         }
         return { data: r.data, error: null };
       },
+      async resetPasswordForEmail(email) {
+        const r = await _xhr('POST', SUPABASE_URL + '/auth/v1/recover', { email, redirect_to: location.origin + location.pathname });
+        return { error: r.error };
+      },
       async updateUser({ password }) {
         const token = localStorage.getItem('lg_sb_access_token');
         if (!token) return { data: null, error: { message: 'Non connecté' } };
@@ -7229,6 +7233,7 @@ document.addEventListener('keydown', function(ev) {
         <input type="password" id="login-pass" placeholder="••••••••">
       </div>
       <button class="btn btn-primary w-full mt-16" onclick="seConnecter()">Se connecter</button>
+      <div style="margin-top:12px;text-align:center;font-size:13px"><a href="#" onclick="motDePasseOublie();return false" style="color:var(--vert);font-weight:500">Mot de passe oublié ?</a></div>
       <div id="login-demo-links" style="margin-top:14px;text-align:center;font-size:13px">
         <a href="#" onclick="seConnecterDemo('admin')" style="color:var(--or);font-weight:500">Demo Admin</a>
         &nbsp;·&nbsp;
@@ -11143,6 +11148,27 @@ function goScreen(id) {
 }
 
 // ─── AUTH ───
+async function motDePasseOublie() {
+  const email = document.getElementById('login-email').value.trim();
+  if (!/^\S+@\S+\.\S+$/.test(email)) { toast('Saisissez votre email ci-dessus', 'erreur'); return; }
+  await _supa.auth.resetPasswordForEmail(email);
+  toast('Si le compte existe, un email de réinitialisation est envoyé');
+}
+// Retour du lien de récupération : #access_token=…&type=recovery
+(function () {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('type') !== 'recovery' || !h.get('access_token')) return;
+  localStorage.setItem('lg_sb_access_token', h.get('access_token'));
+  history.replaceState(null, '', location.pathname);
+  window.addEventListener('load', async () => {
+    const p = prompt('Nouveau mot de passe (8 caractères min.)');
+    if (!p || p.length < 8) { _supa.auth.signOut(); toast('Annulé', 'erreur'); return; }
+    const { error } = await _supa.auth.updateUser({ password: p });
+    _supa.auth.signOut();
+    toast(error ? 'Échec, relancez la récupération' : 'Mot de passe mis à jour. Connectez-vous.', error ? 'erreur' : undefined);
+    goScreen('screen-login');
+  });
+})();
 async function seConnecter() {
   const email = document.getElementById('login-email').value.trim();
   const pass  = document.getElementById('login-pass').value;
