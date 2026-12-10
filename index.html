@@ -11178,7 +11178,11 @@ function _gererRecuperationMdp() {
     if (p1.length < 8) { toast('8 caractères minimum', 'erreur'); return; }
     if (p1 !== p2) { toast('Les mots de passe diffèrent', 'erreur'); return; }
     const { error } = await _supa.auth.updatePasswordWithToken(token, p1);
-    if (error) { toast('Lien expiré ou invalide', 'erreur'); return; }
+    if (error) {
+      const msg = String(error.message || '');
+      toast(error.status === 401 || /expired|invalid|jwt|session/i.test(msg) ? 'Lien expiré ou invalide : redemandez-en un' : 'Erreur : ' + msg, 'erreur');
+      return;
+    }
     m.remove();
     toast('Mot de passe modifié. Connectez-vous.');
   };
