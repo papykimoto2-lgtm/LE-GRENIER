@@ -60,6 +60,36 @@ async function identifierAppelant(req: Request) {
   return fiches.length ? fiches[0] : null;
 }
 
+
+/** Transmet un lead au CRM par webhook HMAC. Une panne CRM ne bloque jamais l'acheteur. */
+async function transmettreAuCrm(payload: Record<string, unknown>): Promise<"envoye" | "en_attente" | "non_configure"> {
+  const endpoint = Deno.env.get("SANIX_CRM_WEBHOOK_URL") || "";
+  const secret = Deno.env.get("SANIX_CRM_WEBHOOK_SECRET") || "";
+  if (!endpoint || !secret) return "non_configure";
+  const stable = [payload.lead_id, payload.annonce_id, payload.acheteur_tel, payload.acheteur_nom, payload.message].map(String).join("|");
+  const eventHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stable)));
+  const eventId = "grenier_lead_" + Array.from(eventHash, b => b.toString(16).padStart(2, "0")).join("");
+  const event = { event_id: eventId, event_type: "lead.created", occurred_at: new Date().toISOString(), data: payload };
+  const raw = JSON.stringify(event);
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + raw)));
+  const signature = Array.from(sig, b => b.toString(16).padStart(2, "0")).join("");
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-sanix-timestamp": timestamp, "x-sanix-signature": "sha256=" + signature },
+      body: raw,
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) { console.error("SANIX CRM webhook HTTP", response.status); return "en_attente"; }
+    return "envoye";
+  } catch (error) {
+    console.error("SANIX CRM webhook indisponible", String(error).slice(0, 160));
+    return "en_attente";
+  }
+}
+
 async function routeSoumettre(req: Request) {
   const body = await req.json().catch(() => ({}));
   const annonceId = Number(body.annonce_id);
@@ -80,7 +110,15 @@ async function routeSoumettre(req: Request) {
   });
   const lead = r.ok ? await r.json().catch(() => null) : null;
   if (!lead) return json({ error: "Échec de l'envoi de la demande" }, 500);
-  return json({ ok: true, statut: lead.statut });
+  const crmSync = await transmettreAuCrm({
+    lead_id: lead.id ?? lead.lead_id ?? null,
+    annonce_id: annonceId,
+    vendeur_id: aRows[0].vendeur_id,
+    acheteur_nom: nom,
+    acheteur_tel: tel,
+    message,
+  });
+  return json({ ok: true, statut: lead.statut, crm_sync: crmSync });
 }
 
 async function routeCashback(req: Request) {

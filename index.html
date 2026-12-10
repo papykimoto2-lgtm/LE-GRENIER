@@ -2801,9 +2801,13 @@
         }
         return { data: r.data, error: null };
       },
-      async resetPasswordForEmail(email) {
-        const r = await _xhr('POST', SUPABASE_URL + '/auth/v1/recover', { email, redirect_to: location.origin + location.pathname });
-        return { error: r.error };
+      async resetPasswordForEmail(email, redirectTo) {
+        const r = await _xhr('POST', SUPABASE_URL + '/auth/v1/recover' + (redirectTo ? '?redirect_to=' + encodeURIComponent(redirectTo) : ''), { email }, { Authorization: 'Bearer ' + SUPABASE_ANON_KEY });
+        return { data: r.data, error: r.error };
+      },
+      async updatePasswordWithToken(token, password) {
+        const r = await _xhr('PUT', SUPABASE_URL + '/auth/v1/user', { password }, { Authorization: 'Bearer ' + token });
+        return { data: r.data, error: r.error };
       },
       async updateUser({ password }) {
         const token = localStorage.getItem('lg_sb_access_token');
@@ -7233,7 +7237,7 @@ document.addEventListener('keydown', function(ev) {
         <input type="password" id="login-pass" placeholder="••••••••">
       </div>
       <button class="btn btn-primary w-full mt-16" onclick="seConnecter()">Se connecter</button>
-      <div style="margin-top:12px;text-align:center;font-size:13px"><a href="#" onclick="motDePasseOublie();return false" style="color:var(--vert);font-weight:500">Mot de passe oublié ?</a></div>
+      <div style="margin-top:12px;text-align:center;font-size:13px"><a href="#" onclick="motDePasseOublie();return false" style="color:var(--or);font-weight:500">Mot de passe oublié ?</a></div>
       <div id="login-demo-links" style="margin-top:14px;text-align:center;font-size:13px">
         <a href="#" onclick="seConnecterDemo('admin')" style="color:var(--or);font-weight:500">Demo Admin</a>
         &nbsp;·&nbsp;
@@ -11149,26 +11153,37 @@ function goScreen(id) {
 
 // ─── AUTH ───
 async function motDePasseOublie() {
-  const email = document.getElementById('login-email').value.trim();
-  if (!/^\S+@\S+\.\S+$/.test(email)) { toast('Saisissez votre email ci-dessus', 'erreur'); return; }
-  await _supa.auth.resetPasswordForEmail(email);
-  toast('Si le compte existe, un email de réinitialisation est envoyé');
+  const el = document.getElementById('login-email');
+  const email = (el && el.value.trim()) || (prompt('Votre adresse email :') || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Email invalide', 'erreur'); return; }
+  const { error } = await _supa.auth.resetPasswordForEmail(email, location.origin + location.pathname);
+  // Message neutre : ne révèle pas si le compte existe (anti-énumération)
+  if (error && error.status === 429) { toast('Trop de demandes. Réessayez dans quelques minutes.', 'erreur'); return; }
+  toast('Si ce compte existe, un lien de réinitialisation a été envoyé par email.');
 }
-// Retour du lien de récupération : #access_token=…&type=recovery
-(function () {
-  const h = new URLSearchParams(location.hash.slice(1));
+function _gererRecuperationMdp() {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (h.get('type') !== 'recovery' || !h.get('access_token')) return;
-  localStorage.setItem('lg_sb_access_token', h.get('access_token'));
-  history.replaceState(null, '', location.pathname);
-  window.addEventListener('load', async () => {
-    const p = prompt('Nouveau mot de passe (8 caractères min.)');
-    if (!p || p.length < 8) { _supa.auth.signOut(); toast('Annulé', 'erreur'); return; }
-    const { error } = await _supa.auth.updateUser({ password: p });
-    _supa.auth.signOut();
-    toast(error ? 'Échec, relancez la récupération' : 'Mot de passe mis à jour. Connectez-vous.', error ? 'erreur' : undefined);
-    goScreen('screen-login');
-  });
-})();
+  const token = h.get('access_token');
+  history.replaceState(null, '', location.pathname + location.search);
+  const m = document.createElement('div');
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = '<div class="form-card" style="max-width:380px;width:100%"><div class="form-titre">Nouveau mot de passe</div>'
+    + '<div class="form-group"><label>Nouveau mot de passe (8 car. min.)</label><input type="password" id="rec-p1" autocomplete="new-password"></div>'
+    + '<div class="form-group"><label>Confirmer</label><input type="password" id="rec-p2" autocomplete="new-password"></div>'
+    + '<button class="btn btn-primary w-full mt-16" id="rec-ok">Valider</button></div>';
+  document.body.appendChild(m);
+  m.querySelector('#rec-ok').onclick = async () => {
+    const p1 = m.querySelector('#rec-p1').value, p2 = m.querySelector('#rec-p2').value;
+    if (p1.length < 8) { toast('8 caractères minimum', 'erreur'); return; }
+    if (p1 !== p2) { toast('Les mots de passe diffèrent', 'erreur'); return; }
+    const { error } = await _supa.auth.updatePasswordWithToken(token, p1);
+    if (error) { toast('Lien expiré ou invalide', 'erreur'); return; }
+    m.remove();
+    toast('Mot de passe modifié. Connectez-vous.');
+  };
+}
+document.addEventListener('DOMContentLoaded', _gererRecuperationMdp);
 async function seConnecter() {
   const email = document.getElementById('login-email').value.trim();
   const pass  = document.getElementById('login-pass').value;
