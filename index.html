@@ -2844,16 +2844,14 @@
     }[c]));
   };
 
-  // Normalise un numéro pour wa.me — WhatsApp exige uniquement des chiffres,
-  // indicatif pays inclus, jamais le "0" de tronc local. Un simple retrait
-  // des espaces/"+" (l'ancienne méthode utilisée un peu partout) ne suffit
-  // pas : "07 01 02 03 04" devient "0701020304", qui n'est PAS un numéro
-  // WhatsApp valide (il lui manque l'indicatif 225 et il garde le 0 en trop).
+  // Normalise un numéro pour wa.me : chiffres seuls, indicatif pays inclus.
+  // Côte d'Ivoire (depuis 2021) : 10 chiffres, le 0 initial se CONSERVE
+  // après 225 : 07 79 18 10 75 -> 2250779181075.
   window.formaterTelWhatsApp = function formaterTelWhatsApp(tel) {
     if (!tel) return '';
     let d = String(tel).replace(/[^\d+]/g, '').replace(/^\+/, '').replace(/^00/, '');
-    if (/^0\d{9}$/.test(d)) return '225' + d.slice(1);        // local CI : 0XXXXXXXXX -> 225XXXXXXXXX
-    if (/^2250\d{9}$/.test(d)) return '225' + d.slice(4);      // 225 + 0 en trop -> retiré
+    if (/^0\d{9}$/.test(d)) return '225' + d;                       // local CI
+    if (/^225[157]\d{8}$/.test(d)) return '2250' + d.slice(3);      // mobile CI au 0 perdu
     return d;                                                   // déjà international (CI ou autre pays)
   };
 
@@ -20458,7 +20456,7 @@ window.apercuFacture = function() {
 // Init : sync au démarrage
 (function() {
   apSyncPayMethodes();
-  window._ADMIN_WA = window.ADMIN_PROFIL.tel.replace(/[\s]/g, '');
+  window._ADMIN_WA = formaterTelWhatsApp(window.ADMIN_PROFIL.tel);
 })();
 
 // ==============================================
@@ -21601,11 +21599,6 @@ async function chargerPaiementsManuelsAdmin() {
 // Achats sans compte confirmés : l'admin envoie au client, sur WhatsApp, le
 // lien qui ouvre son téléchargement (?telecharger=<jeton>).
 window._pmLiensClients = window._pmLiensClients || [];
-function _numeroWhatsApp(tel) {
-  let d = String(tel || '').replace(/\D/g, '');
-  if (d.length === 10) d = '225' + d;
-  return d;
-}
 function _pmLiensClientsHTML() {
   if (!window._pmLiensClients.length) return '';
   return `<div class="admin-section" style="border:2px solid #1A7A48">
@@ -21613,7 +21606,7 @@ function _pmLiensClientsHTML() {
     ${window._pmLiensClients.map(l => `<div class="pm-admin-card">
       <div class="pm-admin-info"><strong>${escapeHtml(l.nom)}</strong> · 📱 ${escapeHtml(l.tel)}<br>${escapeHtml(l.titre)}</div>
       <div class="pm-admin-btns"><a class="bn-admin-btn" style="background:#25D366;color:#fff;text-decoration:none" target="_blank" rel="noopener"
-        href="https://wa.me/${_numeroWhatsApp(l.tel)}?text=${encodeURIComponent('Bonjour ' + l.nom + ', merci pour votre achat ! Votre paiement est confirmé. Téléchargez votre guide « ' + l.titre + ' » ici : ' + l.lien)}">Envoyer sur WhatsApp</a></div>
+        href="https://wa.me/${formaterTelWhatsApp(l.tel)}?text=${encodeURIComponent('Bonjour ' + l.nom + ', merci pour votre achat ! Votre paiement est confirmé. Téléchargez votre guide « ' + l.titre + ' » ici : ' + l.lien)}">Envoyer sur WhatsApp</a></div>
     </div>`).join('')}
   </div>`;
 }
